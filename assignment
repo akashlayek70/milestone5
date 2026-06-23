@@ -1,0 +1,119 @@
+!pip install anthropic
+import os
+os.environ["ANTHROPIC_API_KEY"] = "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"
+import anthropic
+import json
+
+# ─────────────────────────────────────────
+# 1. Define the get_weather tool (mock)
+# ─────────────────────────────────────────
+tools = [
+    {
+        "name": "get_weather",
+        "description": "Returns the current weather for a given city. Use this when the user asks about weather, temperature, rain, umbrella, or outdoor conditions in a specific city.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "city": {
+                    "type": "string",
+                    "description": "The name of the city to get weather for (e.g. 'Jaipur', 'Mumbai')"
+                }
+            },
+            "required": ["city"]
+        }
+    }
+]
+
+# ─────────────────────────────────────────
+# 2. Mock weather function (no paid API)
+# ─────────────────────────────────────────
+def get_weather(city: str) -> str:
+    return f"It is 30°C and sunny in {city}. No rain expected today."
+
+# ─────────────────────────────────────────
+# 3. Main function to handle user questions
+# ─────────────────────────────────────────
+def ask_claude(user_question: str):
+    print(f"\n{'='*60}")
+    print(f"USER: {user_question}")
+    print('='*60)
+
+    # এটি নিজে থেকেই আপনার পরিবেশের ANTHROPIC_API_KEY ভ্যারিয়েবলটি খুঁজে নেবে
+    client = anthropic.Anthropic()
+
+    # First API call — Claude decides if tool is needed
+    # সংশোধন: সঠিক ও আপডেটেড মডেল নাম ব্যবহার করা হয়েছে
+    response = client.messages.create(
+        model="claude-3-7-sonnet-latest", 
+        max_tokens=1000,
+        tools=tools,
+        messages=[
+            {"role": "user", "content": user_question}
+        ]
+    )
+
+    # Check if Claude wants to use the tool
+    if response.stop_reason == "tool_use":
+        print("→ Claude decided to use the get_weather tool")
+
+        # Extract tool use block
+        tool_use_block = next(
+            block for block in response.content
+            if block.type == "tool_use"
+        )
+
+        city = tool_use_block.input["city"]
+        print(f"→ Tool called with city: {city}")
+
+        # Call our mock weather function
+        weather_result = get_weather(city)
+        print(f"→ Tool returned: {weather_result}")
+
+        # Second API call — send tool result back to Claude
+        final_response = client.messages.create(
+            model="claude-3-7-sonnet-latest",
+            max_tokens=1000,
+            tools=tools,
+            messages=[
+                {"role": "user", "content": user_question},
+                {"role": "assistant", "content": response.content},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tool_use_block.id,
+                            "content": weather_result
+                        }
+                    ]
+                }
+            ]
+        )
+
+        # Extract final text answer safely
+        final_text = "".join(
+            getattr(block, "text", "") for block in final_response.content
+        )
+        print(f"\nCLAUDE: {final_text}")
+
+    else:
+        # Tool NOT triggered — Claude answers directly
+        print("→ Claude answered directly (no tool needed)")
+        direct_text = "".join(
+            getattr(block, "text", "") for block in response.content
+        )
+        print(f"\nCLAUDE: {direct_text}")
+
+
+# ─────────────────────────────────────────
+# 4. Test with two questions
+# ─────────────────────────────────────────
+if __name__ == "__main__":
+    # এটি চালানোর আগে টার্মিনালে এপিআই কী সেট করে নিন:
+    # export ANTHROPIC_API_KEY="your-api-key-here"
+
+    # Test 1: Should TRIGGER the tool (weather question)
+    ask_claude("Should I carry an umbrella in Jaipur today?")
+
+    # Test 2: Should NOT trigger the tool (general knowledge)
+    ask_claude("What is the capital of Rajasthan?")
